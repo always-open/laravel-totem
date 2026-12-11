@@ -13,6 +13,7 @@ This project follows [Semantic Versioning](CONTRIBUTING.md).
 ### Upgrading
 
 - Run `php artisan migrate` to add `finished_at` to the `one_off_command_runs` table and allow a running entry's duration and output to be empty.
+- Run `php artisan totem:assets` to re-publish `css/dark.css`, which now styles the **Running / did not finish** label in both themes.
 
 ## v13.5.0 - 11/06/2026
 

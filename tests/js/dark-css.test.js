@@ -24,7 +24,7 @@ function isScoped(selector) {
     return (
         /^html\.dark(?![\w-])/.test(selector) ||
         /^(html\[data-theme-preference='\w+'\] )?\.totem-theme-switcher($| (?![~+>]))/.test(selector) ||
-        /^\.totem-run-status-(succeeded|failed)$/.test(selector)
+        /^\.totem-run-status-(succeeded|failed|unfinished)$/.test(selector)
     );
 }
 
@@ -68,8 +68,10 @@ describe('dark.css', () => {
     it.each([
         ['.totem-run-status-succeeded', '#dcf3e6', '#1b5e3f'],
         ['.totem-run-status-failed', '#fbe3e3', '#8f2a2c'],
+        ['.totem-run-status-unfinished', '#fdf0d5', '#7a4a00'],
         ['html.dark .totem-run-status-succeeded', '#173d2b', '#8ee0b5'],
         ['html.dark .totem-run-status-failed', '#4a1d1e', '#f4a9aa'],
+        ['html.dark .totem-run-status-unfinished', '#4a3612', '#f5cf83'],
     ])('tints the run status label %s', (selector, background, color) => {
         expect(declarations(css, selector)).toEqual({ 'background-color': background, color });
     });

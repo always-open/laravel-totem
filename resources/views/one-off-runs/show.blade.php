@@ -7,7 +7,7 @@
     <div class="uk-flex uk-flex-between uk-flex-middle">
         <h5 class="uk-card-title uk-margin-remove">One-off run</h5>
         @if(! $run->finished())
-            <span class="uk-label uk-label-warning">Running / did not finish</span>
+            <span class="uk-label uk-label-warning totem-run-status-unfinished">Running / did not finish</span>
         @elseif($run->succeeded())
             <span class="uk-label totem-run-status-succeeded">Succeeded</span>
         @else

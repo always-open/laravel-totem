@@ -51,8 +51,8 @@ Totem still refuses a command outside the allowed list before it records anythin
 - After `Kernel::call()` returns or throws, `run()` updates that same model with `duration_ms`, `exit_code`, `output`, `error`, `finished_at = now` and returns it.
 - `OneOffCommandRun` gains `finished_at` (fillable, `datetime` cast) and `finished(): bool`.
 - Index page, unfinished row: Duration cell reads `Unknown`, Exit code cell reads `Running / did not finish`. Finished rows render exactly as today.
-- Show page, unfinished row: the status label reads `Running / did not finish` (UIkit `uk-label uk-label-warning`, no new CSS so the published assets do not change); Duration and Exit code read `Unknown`; Output reads `(None)`.
-- User-visible: the new label for interrupted runs. Ops: upgraders run `php artisan migrate`.
+- Show page, unfinished row: the status label reads `Running / did not finish` (`uk-label uk-label-warning totem-run-status-unfinished`: `css/dark.css` tints it amber in both themes like the Succeeded and Failed labels, since UIkit's warning label puts white text on orange at about 2:1; without the re-published stylesheet it falls back to UIkit's warning label); Duration and Exit code read `Unknown`; Output reads `(None)`.
+- User-visible: the new label for interrupted runs. Ops: upgraders run `php artisan migrate` and `php artisan totem:assets`.
 
 ### Confirmed departures from the card
 - D1 (Fix 4, accepted): the card says "Add a changelog entry and tag v13.6.0". The PR adds the v13.6.0 changelog entry; the maintainer tags v13.6.0 on the merged commit after merge.

@@ -943,7 +943,7 @@ class OneOffCommandRunTest extends TestCase
         $this->actingAs($this->operator)->get($this->runsPath('/'.$id))
             ->assertOk()
             ->assertSee('Running / did not finish')
-            ->assertSee('uk-label-warning', false)
+            ->assertSee('totem-run-status-unfinished', false)
             ->assertDontSee('Succeeded')
             ->assertDontSee('Failed')
             ->assertDontSee('totem-run-status-succeeded', false)
