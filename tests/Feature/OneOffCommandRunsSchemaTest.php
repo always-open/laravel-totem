@@ -7,7 +7,8 @@ use Studio\Totem\Tests\TestCase;
 
 /**
  * The one-off command run log's schema, read through Laravel's schema builder so it runs on every
- * driver: exactly the specified columns and nullability, the `started_at` index the newest-first
+ * driver: exactly the specified columns and nullability (a running row has no `finished_at`,
+ * `duration_ms` or `output` yet, ORC-2968), the `started_at` index the newest-first
  * history reads, and no foreign key.
  */
 class OneOffCommandRunsSchemaTest extends TestCase
@@ -23,11 +24,12 @@ class OneOffCommandRunsSchemaTest extends TestCase
             'arguments' => true,
             'command' => false,
             'created_at' => true,
-            'duration_ms' => false,
+            'duration_ms' => true,
             'error' => true,
             'exit_code' => true,
+            'finished_at' => true,
             'id' => false,
-            'output' => false,
+            'output' => true,
             'started_at' => false,
             'updated_at' => true,
             'user_email' => true,
@@ -48,6 +50,8 @@ class OneOffCommandRunsSchemaTest extends TestCase
         $this->assertContains($types['error'], ['text']);
         // A plain timestamp, like every other Totem table: never timestamptz.
         $this->assertContains($types['started_at'], ['datetime', 'timestamp']);
+        $this->assertArrayHasKey('finished_at', $types->all());
+        $this->assertContains($types['finished_at'], ['datetime', 'timestamp']);
     }
 
     public function test_indexes_started_at_for_the_newest_first_history(): void

@@ -46,8 +46,10 @@ class OneOffCommandRunner
     }
 
     /**
-     * Runs the command inside the current process and writes exactly one run row once it returns
-     * or throws. A command outside the allowlist is refused before anything runs.
+     * Records the run, then runs the command inside the current process and completes that same
+     * row once it returns or throws. The runner opens no transaction of its own, so a process
+     * killed mid-command still leaves the row, unfinished. A command outside the allowlist is
+     * refused before anything is recorded or run.
      *
      * @throws InvalidArgumentException when the command is not allowlisted
      */
@@ -57,8 +59,15 @@ class OneOffCommandRunner
             throw new InvalidArgumentException("The command \"{$command}\" is not allowed to run from Totem.");
         }
 
+        $run = OneOffCommandRun::query()->create([
+            'command' => $command,
+            'arguments' => $arguments === null ? null : $this->storableText($arguments),
+            'user_id' => $user?->getAuthIdentifier(),
+            'user_email' => $user === null ? null : data_get($user, 'email'),
+            'started_at' => Carbon::now(),
+        ]);
+
         $buffer = new BufferedOutput;
-        $startedAt = Carbon::now();
         $start = hrtime(true);
         $exitCode = null;
         $error = null;
@@ -69,17 +78,15 @@ class OneOffCommandRunner
             $error = $exception::class.': '.$exception->getMessage();
         }
 
-        return OneOffCommandRun::query()->create([
-            'command' => $command,
-            'arguments' => $arguments === null ? null : $this->storableText($arguments),
-            'user_id' => $user?->getAuthIdentifier(),
-            'user_email' => $user === null ? null : data_get($user, 'email'),
-            'started_at' => $startedAt,
+        $run->update([
             'duration_ms' => intdiv(hrtime(true) - $start, 1_000_000),
             'exit_code' => $exitCode,
             'output' => $this->storableText($buffer->fetch()),
             'error' => $error === null ? null : $this->storableText($error),
+            'finished_at' => Carbon::now(),
         ]);
+
+        return $run;
     }
 
     /**

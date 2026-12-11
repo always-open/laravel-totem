@@ -56,6 +56,8 @@ class OneOffCommandRunTest extends TestCase
 
     private CountingCommand $forbidden;
 
+    private CountingCommand $peek;
+
     private TestUser $operator;
 
     public function setUp(): void
@@ -73,9 +75,10 @@ class OneOffCommandRunTest extends TestCase
         $this->throwsBinary = $this->binaryThrowingCommand();
         $this->orgHex = $this->orgHexCommand();
         $this->forbidden = $this->forbiddenCommand();
+        $this->peek = $this->peekCommand();
 
         $kernel = $this->app->make(Kernel::class);
-        foreach ([$this->echo, $this->org, $this->required, $this->throws, $this->throwsError, $this->confirms, $this->binary, $this->throwsMarkup, $this->throwsBinary, $this->orgHex, $this->forbidden] as $command) {
+        foreach ([$this->echo, $this->org, $this->required, $this->throws, $this->throwsError, $this->confirms, $this->binary, $this->throwsMarkup, $this->throwsBinary, $this->orgHex, $this->forbidden, $this->peek] as $command) {
             $kernel->registerCommand($command);
         }
 
@@ -90,6 +93,7 @@ class OneOffCommandRunTest extends TestCase
             'totem-test:throws-markup',
             'totem-test:throws-binary',
             'totem-test:org-hex',
+            'totem-test:peek',
         ]]);
 
         $this->operator = TestUser::factory()->create(['email' => 'operator@example.com']);
@@ -311,6 +315,39 @@ class OneOffCommandRunTest extends TestCase
         };
     }
 
+    /**
+     * Reads the run log and the transaction depth from inside its own handle(), so a test sees
+     * what had been recorded before the command returned. Prints one line, then exits 0, or
+     * throws with --throw.
+     */
+    private function peekCommand(): CountingCommand
+    {
+        return new class extends CountingCommand
+        {
+            protected $signature = 'totem-test:peek {target} {--org=} {--throw}';
+
+            /** @var list<array<string, mixed>> */
+            public array $rowsSeen = [];
+
+            public ?int $transactionLevel = null;
+
+            public function handle(): int
+            {
+                $this->runs++;
+                $this->rowsSeen = DB::table('one_off_command_runs')->get()->map(fn ($row) => (array) $row)->all();
+                $this->transactionLevel = DB::transactionLevel();
+
+                $this->line('peeked target='.$this->argument('target'));
+
+                if ($this->option('throw')) {
+                    throw new RuntimeException('peek exploded');
+                }
+
+                return self::SUCCESS;
+            }
+        };
+    }
+
     // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
@@ -321,7 +358,7 @@ class OneOffCommandRunTest extends TestCase
     }
 
     /**
-     * A run row in the shape the runner writes, inserted directly so list/detail tests do not
+     * A finished run row in the shape the runner writes, inserted directly so list/detail tests do not
      * depend on the runner.
      */
     private function insertRun(array $overrides = []): int
@@ -336,6 +373,7 @@ class OneOffCommandRunTest extends TestCase
             'exit_code' => 0,
             'output' => "seeded output\n",
             'error' => null,
+            'finished_at' => Carbon::parse('2026-10-01 12:00:01'),
             'created_at' => now(),
             'updated_at' => now(),
         ], $overrides));
@@ -686,7 +724,9 @@ class OneOffCommandRunTest extends TestCase
             ->assertOk()
             ->assertSee('totem-run-status-succeeded', false)
             ->assertSee('Succeeded')
-            ->assertDontSee('Failed');
+            ->assertDontSee('Failed')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Exit code', '<span class="uk-float-left">0</span>'], false);
     }
 
     public function test_shows_a_non_zero_exit_code_as_failed(): void
@@ -722,6 +762,8 @@ class OneOffCommandRunTest extends TestCase
             ->assertOk()
             ->assertSee('Failed')
             ->assertDontSee('Succeeded')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Exit code', '<span class="uk-float-left">None</span>'], false)
             ->assertSeeInOrder(['Error', 'fixture exploded', 'Output', 'before the throw']);
     }
 
@@ -812,6 +854,244 @@ class OneOffCommandRunTest extends TestCase
     public function test_treats_exit_code_zero_as_the_only_succeeded_state(?int $exitCode, bool $succeeded): void
     {
         $this->assertSame($succeeded, (new OneOffCommandRun)->forceFill(['exit_code' => $exitCode])->succeeded());
+    }
+
+    // ---------------------------------------------------------------------
+    // ORC-2968: the run row is written before the command starts
+    // ---------------------------------------------------------------------
+
+    /**
+     * ORC-2968 AC1. A process killed mid-command never returns to the runner, so the only record
+     * of such a run is the row written before the command started. The command reads the log
+     * from inside its own handle(): the row must already be there, unfinished, and committed
+     * outside any transaction the runner opened (a killed process would roll that back).
+     */
+    public function test_writes_the_run_row_before_the_command_starts_naming_command_arguments_user_and_start_time_unfinished(): void
+    {
+        $before = Carbon::now();
+        $baselineLevel = DB::transactionLevel();
+
+        $this->app->make(OneOffCommandRunner::class)->run('totem-test:peek', 'alpha --org=7', $this->operator);
+
+        $after = Carbon::now();
+
+        $this->assertSame(1, $this->peek->runs);
+        $this->assertCount(1, $this->peek->rowsSeen, 'No run row existed while the command was running: an interrupted run would leave no history.');
+
+        $seen = $this->peek->rowsSeen[0];
+        $this->assertSame('totem-test:peek', $seen['command']);
+        $this->assertSame('alpha --org=7', $seen['arguments']);
+        $this->assertEquals($this->operator->getKey(), $seen['user_id']);
+        $this->assertSame('operator@example.com', $seen['user_email']);
+        $this->assertNotNull($seen['started_at']);
+        $this->assertTrue(Carbon::parse($seen['started_at'])->betweenIncluded($before->copy()->startOfSecond(), $after));
+
+        $this->assertArrayHasKey('finished_at', $seen);
+        $this->assertNull($seen['finished_at']);
+        $this->assertNull($seen['duration_ms']);
+        $this->assertNull($seen['exit_code']);
+        $this->assertNull($seen['output']);
+        $this->assertNull($seen['error']);
+
+        $this->assertSame($baselineLevel, $this->peek->transactionLevel, 'The run row was written inside a transaction the command ran in, so a killed process would roll it back.');
+    }
+
+    /** ORC-2968 AC1: the history page shows an unfinished row as not finished, finished rows as before. */
+    public function test_shows_an_unfinished_run_as_running_did_not_finish_with_an_unknown_duration_in_the_history(): void
+    {
+        $this->insertRun([
+            'arguments' => 'unfinished-run',
+            'started_at' => Carbon::parse('2026-10-02 09:00:00'),
+            'duration_ms' => null,
+            'exit_code' => null,
+            'output' => null,
+            'error' => null,
+            'finished_at' => null,
+        ]);
+        $this->insertRun(['arguments' => 'finished-run', 'started_at' => Carbon::parse('2026-10-01 09:00:00')]);
+
+        $response = $this->actingAs($this->operator)->get($this->runsPath())->assertOk();
+
+        $response->assertSeeInOrder([
+            'totem-test:echo unfinished-run', 'seeded-operator@example.com', 'Unknown', 'Running / did not finish',
+            'totem-test:echo finished-run', 'seeded-operator@example.com', '41 ms',
+        ]);
+        $this->assertSame(1, substr_count($response->getContent(), 'Running / did not finish'), 'Only the unfinished row reads "Running / did not finish".');
+        $response
+            ->assertSee('<td>41 ms</td>', false)
+            ->assertSee('<td>0</td>', false)
+            ->assertDontSee('<td> ms</td>', false)
+            ->assertDontSee('<td>None</td>', false);
+    }
+
+    /** ORC-2968 AC1: the detail page labels an unfinished row as not finished, never Succeeded or Failed. */
+    public function test_shows_an_unfinished_run_as_running_did_not_finish_on_its_detail_page(): void
+    {
+        $id = $this->insertRun([
+            'arguments' => 'unfinished-run',
+            'duration_ms' => null,
+            'exit_code' => null,
+            'output' => null,
+            'error' => null,
+            'finished_at' => null,
+        ]);
+
+        $run = OneOffCommandRun::query()->findOrFail($id);
+        $this->assertNull($run->finished_at);
+        $this->assertFalse($run->finished());
+
+        $this->actingAs($this->operator)->get($this->runsPath('/'.$id))
+            ->assertOk()
+            ->assertSee('Running / did not finish')
+            ->assertSee('totem-run-status-unfinished', false)
+            ->assertDontSee('Succeeded')
+            ->assertDontSee('Failed')
+            ->assertDontSee('totem-run-status-succeeded', false)
+            ->assertDontSee('totem-run-status-failed', false)
+            ->assertSeeInOrder(['totem-test:echo unfinished-run', 'seeded-operator@example.com', '2026-10-01 12:00:00'])
+            ->assertSeeInOrder(['Duration', 'Unknown', 'Exit code', 'Unknown', 'Output', '(None)'])
+            ->assertDontSee('> ms<', false)
+            ->assertDontSee('>None<', false)
+            ->assertDontSee('<h5>Error</h5>', false);
+    }
+
+    /**
+     * ORC-2968 AC5 under a rolling deploy: v13.5.0 code still serving requests after the
+     * migration ran inserts a complete row with `finished_at` null, since it does not know the
+     * column and the backfill already ran. That row is finished: its show page reads Succeeded
+     * or Failed and the history shows its duration and exit code, never "Running / did not finish".
+     */
+    public function test_shows_a_row_v13_5_wrote_after_the_migration_as_finished_not_running(): void
+    {
+        $v135Row = fn (array $overrides): int => DB::table('one_off_command_runs')->insertGetId(array_merge([
+            'command' => 'totem-test:echo',
+            'user_id' => null,
+            'user_email' => 'rolling@example.com',
+            'started_at' => Carbon::parse('2026-10-03 09:00:00'),
+            'output' => "rolling output\n",
+            'error' => null,
+            'created_at' => Carbon::parse('2026-10-03 09:00:00'),
+            'updated_at' => Carbon::parse('2026-10-03 09:00:02'),
+        ], $overrides));
+
+        $succeeded = $v135Row(['arguments' => 'rolling-succeeded', 'duration_ms' => 1717, 'exit_code' => 0]);
+        $failed = $v135Row(['arguments' => 'rolling-failed', 'duration_ms' => 2929, 'exit_code' => 3]);
+        $threw = $v135Row(['arguments' => 'rolling-threw', 'duration_ms' => 3131, 'exit_code' => null, 'error' => 'RuntimeException: rolling boom']);
+
+        foreach ([$succeeded, $failed, $threw] as $id) {
+            $run = OneOffCommandRun::query()->findOrFail($id);
+            $this->assertNull($run->finished_at);
+            $this->assertTrue($run->finished());
+        }
+
+        $this->actingAs($this->operator)->get($this->runsPath('/'.$succeeded))
+            ->assertOk()
+            ->assertSee('totem-run-status-succeeded', false)
+            ->assertSee('Succeeded')
+            ->assertDontSee('Failed')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Duration', '1717 ms', 'Exit code', '0']);
+
+        $this->get($this->runsPath('/'.$failed))
+            ->assertOk()
+            ->assertSee('totem-run-status-failed', false)
+            ->assertSee('Failed')
+            ->assertDontSee('Succeeded')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Duration', '2929 ms', 'Exit code', '3']);
+
+        $this->get($this->runsPath('/'.$threw))
+            ->assertOk()
+            ->assertSee('totem-run-status-failed', false)
+            ->assertDontSee('Succeeded')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Duration', '3131 ms', 'Exit code', 'None']);
+
+        $history = $this->get($this->runsPath())->assertOk();
+        $history->assertSeeInOrder([
+            'totem-test:echo rolling-succeeded', 'rolling@example.com', '<td>1717 ms</td>', '<td>0</td>',
+        ], false);
+        $history->assertSeeInOrder([
+            'totem-test:echo rolling-failed', 'rolling@example.com', '<td>2929 ms</td>', '<td>3</td>',
+        ], false);
+        $history->assertSeeInOrder([
+            'totem-test:echo rolling-threw', 'rolling@example.com', '<td>3131 ms</td>', '<td>None</td>',
+        ], false);
+        $this->assertSame(0, substr_count($history->getContent(), 'Running / did not finish'));
+        $history->assertDontSee('<td>Unknown</td>', false);
+    }
+
+    /**
+     * ORC-2968 AC2 (and AC3, succeeding): the row the command saw while it ran is the row the run
+     * ends with, completed in place: one row, same id, the request redirects to it.
+     */
+    public function test_completes_the_row_written_before_a_succeeding_run_in_place_leaving_one_row(): void
+    {
+        $response = $this->actingAs($this->operator)->post($this->runsPath(), [
+            'command' => 'totem-test:peek',
+            'arguments' => 'bravo --org=9',
+        ]);
+
+        $this->assertSame(1, $this->peek->runs);
+        $this->assertCount(1, $this->peek->rowsSeen, 'No run row existed while the command was running, so none could be completed in place.');
+        $seen = $this->peek->rowsSeen[0];
+
+        $this->assertSame(1, DB::table('one_off_command_runs')->count(), 'The run left more than one row.');
+        $row = DB::table('one_off_command_runs')->sole();
+
+        $this->assertEquals($seen['id'], $row->id);
+        $response->assertRedirect(url($this->runsPath('/'.$seen['id'])));
+
+        $this->assertSame($seen['started_at'], $row->started_at);
+        $this->assertNotNull($row->exit_code);
+        $this->assertEquals(0, $row->exit_code);
+        $this->assertSame("peeked target=bravo\n", $row->output);
+        $this->assertNull($row->error);
+        $this->assertNotNull($row->duration_ms);
+        $this->assertNotNull($row->finished_at);
+        $this->assertTrue(Carbon::parse($row->finished_at)->greaterThanOrEqualTo(Carbon::parse($row->started_at)));
+
+        $run = OneOffCommandRun::query()->findOrFail($seen['id']);
+        $this->assertTrue($run->finished());
+        $this->assertInstanceOf(\Carbon\CarbonInterface::class, $run->finished_at);
+
+        $this->get($this->runsPath('/'.$seen['id']))
+            ->assertOk()
+            ->assertSee('Succeeded')
+            ->assertDontSee('Running / did not finish');
+    }
+
+    /** ORC-2968 AC2 (and AC3, throwing): a throwing run completes the same row as Failed with the error. */
+    public function test_completes_the_row_written_before_a_throwing_run_in_place_leaving_one_row(): void
+    {
+        $run = $this->app->make(OneOffCommandRunner::class)->run('totem-test:peek', 'charlie --throw', $this->operator);
+
+        $this->assertSame(1, $this->peek->runs);
+        $this->assertCount(1, $this->peek->rowsSeen, 'No run row existed while the command was running, so none could be completed in place.');
+        $seen = $this->peek->rowsSeen[0];
+
+        $this->assertSame(1, DB::table('one_off_command_runs')->count(), 'The run left more than one row.');
+        $row = DB::table('one_off_command_runs')->sole();
+
+        $this->assertEquals($seen['id'], $row->id);
+        $this->assertEquals($seen['id'], $run->getKey());
+
+        $this->assertSame($seen['started_at'], $row->started_at);
+        $this->assertNull($row->exit_code);
+        $this->assertSame(RuntimeException::class.': peek exploded', $row->error);
+        $this->assertSame("peeked target=charlie\n", $row->output);
+        $this->assertNotNull($row->duration_ms);
+        $this->assertNotNull($row->finished_at);
+
+        $this->assertTrue($run->finished());
+        $this->assertFalse($run->succeeded());
+
+        $this->actingAs($this->operator)->get($this->runsPath('/'.$seen['id']))
+            ->assertOk()
+            ->assertSee('Failed')
+            ->assertDontSee('Succeeded')
+            ->assertDontSee('Running / did not finish')
+            ->assertSeeInOrder(['Exit code', '<span class="uk-float-left">None</span>', 'Error', 'peek exploded'], false);
     }
 
     // ---------------------------------------------------------------------

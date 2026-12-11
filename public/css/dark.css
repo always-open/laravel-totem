@@ -367,9 +367,9 @@ html.dark .totem-calendar__day-header {
     color: #fafafa;
 }
 
-/* One-off run status labels, both modes. UIkit's uk-label-success/-danger put
-   white text on a mid green or red (about 2:1); these tints keep the label
-   readable in each theme. */
+/* One-off run status labels, both modes. UIkit's uk-label-success/-danger/-warning
+   put white text on a mid green, red or orange (about 2:1); these tints keep the
+   label readable in each theme. */
 
 .totem-run-status-succeeded {
     background-color: #dcf3e6;
@@ -381,6 +381,11 @@ html.dark .totem-calendar__day-header {
     color: #8f2a2c;
 }
 
+.totem-run-status-unfinished {
+    background-color: #fdf0d5;
+    color: #7a4a00;
+}
+
 html.dark .totem-run-status-succeeded {
     background-color: #173d2b;
     color: #8ee0b5;
@@ -389,4 +394,9 @@ html.dark .totem-run-status-succeeded {
 html.dark .totem-run-status-failed {
     background-color: #4a1d1e;
     color: #f4a9aa;
+}
+
+html.dark .totem-run-status-unfinished {
+    background-color: #4a3612;
+    color: #f5cf83;
 }

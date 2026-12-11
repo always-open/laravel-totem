@@ -6,7 +6,9 @@
 @section('title')
     <div class="uk-flex uk-flex-between uk-flex-middle">
         <h5 class="uk-card-title uk-margin-remove">One-off run</h5>
-        @if($run->succeeded())
+        @if(! $run->finished())
+            <span class="uk-label uk-label-warning totem-run-status-unfinished">Running / did not finish</span>
+        @elseif($run->succeeded())
             <span class="uk-label totem-run-status-succeeded">Succeeded</span>
         @else
             <span class="uk-label totem-run-status-failed">Failed</span>
@@ -29,11 +31,11 @@
         </li>
         <li>
             <span class="uk-text-muted uk-float-right">Duration</span>
-            <span class="uk-float-left">{{ $run->duration_ms }} ms</span>
+            <span class="uk-float-left">{{ $run->finished() ? $run->duration_ms.' ms' : 'Unknown' }}</span>
         </li>
         <li>
             <span class="uk-text-muted uk-float-right">Exit code</span>
-            <span class="uk-float-left">{{ $run->exit_code ?? 'None' }}</span>
+            <span class="uk-float-left">{{ $run->finished() ? ($run->exit_code ?? 'None') : 'Unknown' }}</span>
         </li>
     </ul>
     @if($run->error !== null)
@@ -43,7 +45,7 @@
     <h5>Output</h5>
     {{-- Laravel's styled lines are wrapped in blank lines, and HTML drops only the first newline
          after <pre>, so surrounding line breaks are trimmed for display. Indentation is kept. --}}
-    @php($output = trim($run->output, "\r\n"))
+    @php($output = trim($run->output ?? '', "\r\n"))
     @if($output === '')
         <p class="uk-text-muted">(None)</p>
     @else

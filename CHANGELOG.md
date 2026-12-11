@@ -4,6 +4,17 @@ This project follows [Semantic Versioning](CONTRIBUTING.md).
 
 ---
 
+## v13.6.0 - Unreleased
+
+### Fixed
+
+- **Run once** now records a run in the history before the command starts and completes that entry when the command ends or throws. A run stopped by a timeout, a fatal error, or a restart still leaves an entry naming the command, arguments, user, and start time, and the history and run pages show it as **Running / did not finish**. Runs recorded before this release keep showing **Succeeded** or **Failed**.
+
+### Upgrading
+
+- Run `php artisan migrate` to add `finished_at` to the `one_off_command_runs` table and allow a running entry's duration and output to be empty.
+- Run `php artisan totem:assets` to re-publish `css/dark.css`, which now styles the **Running / did not finish** label in both themes.
+
 ## v13.5.0 - 11/06/2026
 
 ### Added
