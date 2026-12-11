@@ -57,8 +57,13 @@
                             </td>
                             <td><code>{{ $run->commandLine() }}</code></td>
                             <td>{{ $run->user_email ?? 'Unknown' }}</td>
-                            <td>{{ $run->duration_ms }} ms</td>
-                            <td>{{ $run->exit_code ?? 'None' }}</td>
+                            @if($run->finished())
+                                <td>{{ $run->duration_ms }} ms</td>
+                                <td>{{ $run->exit_code ?? 'None' }}</td>
+                            @else
+                                <td>Unknown</td>
+                                <td>Running / did not finish</td>
+                            @endif
                         </tr>
                     @empty
                         <tr>

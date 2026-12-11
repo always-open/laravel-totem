@@ -89,7 +89,8 @@ Totem still refuses a command outside the allowed list before it records anythin
 - Other: `resources/views/one-off-runs/index.blade.php`, `resources/views/one-off-runs/show.blade.php`, a new migration, `CHANGELOG.md`.
 
 ### Caching / Queues / Concurrency (if applicable)
-- None. The run stays in-request. The row write is not wrapped in a transaction, so it commits before the command starts and survives a killed process.
+- None. The run stays in-request. The runner opens no transaction of its own, so the row commits before the command starts and survives a killed process (unless a caller already holds a transaction).
+- A row counts as finished when `finished_at` or `duration_ms` is set: v13.5.0 code still serving during a rolling deploy writes complete rows without `finished_at` after the backfill has run, and those must keep reading Succeeded/Failed (AC5).
 
 ## 9) Database Changes (if applicable)
 ### Schema
