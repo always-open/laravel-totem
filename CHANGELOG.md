@@ -4,7 +4,7 @@ This project follows [Semantic Versioning](CONTRIBUTING.md).
 
 ---
 
-## v13.6.0 - Unreleased
+## v13.6.0 - 12/11/2026
 
 ### Fixed
 
